@@ -1,4 +1,4 @@
-<h2 align="center">⚠️ WARNING</h2>
+<h2 align="center">⚠️ WARNING ⚠️</h2>
 
 <p align="center">
   <strong>Do not use RiftWii-HM as your main Wii launcher.</strong><br>
