@@ -5,6 +5,24 @@ Instructions for coding agents working on RiftWii. People start with
 to build, test and change the code without breaking the rules below. The
 details live in `docs/`, and this file points there rather than repeating them.
 
+## RiftWii-HM only
+
+- Before updating the fork's main branch, compare its player-facing features
+  with KakarottoCake/Riftwii's current main. Keep the centered warning and
+  official links first. Below them, list only features the fork has and
+  upstream still lacks. Remove entries when upstream catches up. Use one
+  screenshot per feature, with RiftWii set to widescreen before capture.
+  Use an isolated test card and example data.
+- Keep the fork's README and `docs/images/hm/` out of upstream contributions.
+  Use `python tools/hm_sync.py merge <upstream-ref>` in a clean fork checkout
+  to keep this page when bringing in upstream changes. Review before committing.
+- For an upstream PR, start a clean branch at the latest upstream main.
+  From that checkout run the fork's `tools/hm_sync.py pr <feature-ref>`
+  with Python. Use `--since <parent>` to select just the intended work.
+  Review the staged changes, commit, then run the same script with
+  `check <upstream-ref>` before pushing. Never open a PR from the fork's
+  main branch directly. GitHub would include the fork's README.
+
 ## Project overview
 
 RiftWii is a Wii homebrew loader for Riivolution-format mod packs, written
