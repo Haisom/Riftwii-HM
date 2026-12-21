@@ -66,6 +66,7 @@
 #include "vsdimage.hpp"
 #include "wfsdrive.hpp"
 #include "appicon.hpp"
+#include "meetsession.hpp"
 #include "riftwii/ctgpchain.hpp"
 #include "riftwii/ctgppending.hpp"
 #include "riftwii/timeleft.hpp"
@@ -5625,7 +5626,7 @@ static bool g_oldCiosReminded = false;  // ShowOldCiosReminder, once a session
 
 // What a report holds and where it goes, said before anything is sent.
 static const char* const kReportWhat =
-	"It holds RiftWii's logs and settings, the game's choices and packs, and which console, IOS and controllers this is. It goes to dpaste.com, or paste.rs when dpaste.com can't be reached, where anyone with its link can read it.";
+	"It holds RiftWii's logs and settings, the game's choices and packs, and which console, IOS and controllers this is. It goes to dpaste.com, or to mclo.gs or paste.c-net.org when that fails, where anyone with its link can read it.";
 
 // The menu ran out of memory (wii/core/memlimits.hpp, GuardMenuMemory):
 // RiftWii restarts at the next turn of a screen's loop. The drive scan is
@@ -7573,7 +7574,8 @@ static bool RunEmulatedNandCopy(const std::string& folder, const std::string& de
 	// WADs go into (wad_nand_folder): a copy anywhere else (the USB drive,
 	// another folder on the card) is not promised there.
 	const riftwii::wii::SharedNandLookup channels = riftwii::wii::look_up_channel_nand();
-	const bool forHome = destination == riftwii::wii::wad_nand_folder(channels);
+	// Not while the USB drive is unread: its settings may name another folder.
+	const bool forHome = !channels.drive_unchecked && destination == riftwii::wii::wad_nand_folder(channels);
 	const std::string result = ok
 		? (forHome ? tr("Copied to {1}. Home shows it after the drives are read again.", {destination})
 		           : tr("Copied to {1}.", {destination}))
@@ -10818,6 +10820,8 @@ static int MenuSource(FrontendState& state)
 				// covers and the profiles' pictures are looked for again once
 				// both are in.
 				g_forgetPicturesAfterScan = true;
+				riftwii::wii::RelistVsdCodeBuilds();
+				riftwii::wii::RejudgeUnlistedChannels();
 				StartScan();
 				riftwii::wii::ForgetAppIcons();
 				riftwii::wii::RescanHomebrewApps();
@@ -11158,6 +11162,12 @@ static ChannelCopies CopiesOf(const FrontendState& state) {
 	if (!channel.wad_path.empty()) {
 		copies.emu = true;
 		copies.folder = channel.emu_nand;
+		// Chosen before the USB drive was read: show the folder preparing
+		// the WAD will pick (prepare_wad_channel looks the settings up again).
+		if (channel.emu_nand_recheck) {
+			const std::string now = riftwii::wii::wad_nand_folder(riftwii::wii::look_up_channel_nand());
+			if (!now.empty()) copies.folder = now;
+		}
 		return copies;
 	}
 	for (const riftwii::wii::NandChannel& other : state.channels) {
@@ -11198,9 +11208,10 @@ static void CycleChannelNand(FrontendState& state) {
 }
 
 static std::string ChannelBootNote(const FrontendState& state) {
-	if (state.channel_index < state.channels.size() && !state.channels[state.channel_index].wad_path.empty())
-		return tr("The WAD is prepared on first play. Saves stay in {1} on the SD card.", {state.channels[state.channel_index].emu_nand});
+	// CopiesOf gives a WAD's folder as preparing it will pick it.
 	const ChannelCopies copies = CopiesOf(state);
+	if (state.channel_index < state.channels.size() && !state.channels[state.channel_index].wad_path.empty())
+		return tr("The WAD is prepared on first play. Saves stay in {1} on the SD card.", {copies.folder});
 	if (!copies.wii && !copies.emu)
 		return tr("No copy of this channel has its program data. Install it on the Wii or in the emulated NAND.");
 	const std::string& source = state.model.game.nand_source;
@@ -11263,7 +11274,7 @@ static bool PrepareWadInMenu(riftwii::wii::NandChannel& channel)
 struct RowRef {
 	enum class What { Mods, Saves, Cheats, Width, Deflicker, Borders, VideoMode, RegionVideo, Aspect, Rumble, Speaker, GameCrashLogs, GcControllers,
 		RegionStrings, Language, Cios, NandSource, Server, Favorite, Pack, Option, Note, ResetOptions,
-		AddCodes, ForgetCodes, MakeImage, Cover, Memory, About, GcDiscReads, GcCard, GcProgressive, GcWidescreen, GcLan,
+		AddCodes, ForgetCodes, MakeImage, Cover, Memory, About, GcDiscReads, GcCard, GcProgressive, GcWidescreen, GcLan, GcLanPublic,
 		GcSharp, GcWidth, GcSpeed, GcVolume, GcLanguage, GcControls, SaveTile, RenameTile, RemoveTile, CodeStart, CrashLogs,
 		CoverSet, CoverPick, GameTdbEntry, GetMods, ShowAdvanced } what = What::Note;
 	std::size_t pkg = 0, opt = 0;
@@ -11455,7 +11466,7 @@ static bool EditGcLanHost(std::string& host)
 {
 	std::string draft = host;
 	for (;;) {
-		if (!AskShareField(draft, tr("Host IP address or name"), riftwii::kGcLanMaxAddress)) return false;
+		if (!AskShareField(draft, tr("Room code or host address"), riftwii::kGcLanMaxAddress)) return false;
 		riftwii::GcLanTarget parsed;
 		std::string error;
 		if (riftwii::parse_gc_lan_host(draft, parsed, error)) {
@@ -11468,8 +11479,8 @@ static bool EditGcLanHost(std::string& host)
 static std::string GcLanChoiceHelp(const char* choice)
 {
 	if (std::strcmp(choice, "lan") == 0) return tr("Find and play with other Wiis on the same home network.");
-	if (std::strcmp(choice, "host") == 0) return tr("Wait for friends over the internet (forward UDP port 53780 on your router to this Wii).");
-	if (std::strcmp(choice, "join") == 0) return tr("Connect over the internet using your friend's IP address or host name.");
+	if (std::strcmp(choice, "host") == 0) return tr("Wait for friends over the internet. RiftWii gets a room code for them when it can.");
+	if (std::strcmp(choice, "join") == 0) return tr("Join a friend's room with its code, or connect with their IP address or host name.");
 	return tr("Play by yourself or split-screen without the Broadband Adapter.");
 }
 static const char* const kGcLanguageChoices[] = {"global", "game", "english", "german", "french", "spanish", "italian",
@@ -12051,6 +12062,17 @@ static void BuildGameRows(const FrontendState& state, std::vector<FlowRow>& rows
 		lan.value = GcLanName(game.gc_lan, game.gc_lan_host);
 		rows.push_back(lan);
 		refs.push_back({W::GcLan});
+		// Only a host chooses whether its room is listed on riftwii.com/rooms:
+		// the meeting server fixes that when the room is created.
+		if (game.gc_lan == "host") {
+			FlowRow listing;
+			listing.kind = FlowRow::Kind::Option;
+			listing.label = tr("Room");
+			listing.on = game.gc_lan_public == "on";
+			listing.value = listing.on ? tr("Public") : tr("Unlisted");
+			rows.push_back(listing);
+			refs.push_back({W::GcLanPublic});
+		}
 		FlowRow sharp;
 		sharp.kind = FlowRow::Kind::Option;
 		sharp.label = tr("Sharper picture");
@@ -15062,6 +15084,18 @@ static bool ReadyGcStart(FrontendState& state)
 				'A' + slot);
 		}
 	}
+	if (!ShowGcControlsOnce(state)) return false;
+	MakeGcCrashCard(*game);
+	return true;
+}
+
+// LAN play's last step before a launch, after every other question (so a
+// host's room is only finished for a launch that goes ahead): the host's
+// room code screen, or a joiner's meeting-server lookup.
+static bool ReadyGcLanStart(FrontendState& state)
+{
+	const riftwii::wii::ImageGame* game = SelectedGcGame(state);
+	if (!game) return true;
 	bool lanSwitchOverride = false;
 #ifdef RIFTWII_TEST_BUILD
 	struct stat bbaSt;
@@ -15090,22 +15124,50 @@ static bool ReadyGcStart(FrontendState& state)
 				static_cast<unsigned>((ip >> 16) & 0xFFu),
 				static_cast<unsigned>((ip >> 8) & 0xFFu),
 				static_cast<unsigned>(ip & 0xFFu));
-			PopupBox hostBox(tr("Host over the internet"),
-				tr("Forward UDP port 53780 on your router to {1}. Give friends your public IP address (search \"what is my IP\" on a phone to find it).", {std::string(ipText)}),
-				tr("Start"), tr("Cancel"));
-			if (hostBox.Wait() != 0) return false;
+			// A room code from the meeting server while the box waits; the
+			// port-forward way when there is none (meetsession.hpp).
+			riftwii::wii::MeetHostRoom room;
+			PopupBox hostBox(tr("Host over the internet"), room.Status(), tr("Start"), tr("Cancel"));
+			ResumeGui();  // drawn while Open looks the server up
+			room.Open(riftwii::wii::MeetGcLanRequest(game->id, game->revision, ip, riftwii::kGcLanDefaultPort,
+				state.model.game.gc_lan_public == "on"), ipText);
+			int choice = -1;
+			while (choice < 0) {
+				usleep(20000);
+				RestartIfOutOfMemory();
+				room.Pump();
+				HaltGui();
+				if (room.TakeChanged()) hostBox.SetBody(room.Status());
+				choice = hostBox.Poll();
+				if (choice < 0) ResumeGui();
+			}
+			if (choice != 0) return false;  // Cancel: the room is left as `room` goes
+			room.Finish();
 		} else if (lanMode == "join") {
 			riftwii::GcLanTarget parsed;
 			std::string parseError;
 			if (!riftwii::parse_gc_lan_host(state.model.game.gc_lan_host, parsed, parseError)) {
 				ShowPopup(tr("Join over the internet"),
-					tr("Enter the host's IP address or host name in Options > LAN play before starting."), tr("OK"));
+					tr("Enter a room code or the host's address in Options > LAN play before starting."), tr("OK"));
 				return false;
+			}
+			if (parsed.is_room_code) {
+				bool found = false;
+				{
+					PopupBox waitBox(tr("Join over the internet"), tr("Finding the meeting server..."));
+					ResumeGui();
+					riftwii::wii::NetStopMenuRetry();
+					found = riftwii::wii::MeetWarmUp();
+					HaltGui();
+				}
+				if (!found) {
+					ShowPopup(tr("Join over the internet"),
+						tr("Could not reach the meeting server. Check your internet connection, or join with the host's IP address instead."), tr("OK"));
+					return false;
+				}
 			}
 		}
 	}
-	if (!ShowGcControlsOnce(state)) return false;
-	MakeGcCrashCard(*game);
 	return true;
 }
 
@@ -19050,6 +19112,8 @@ static void MenuGameSettings(FrontendState& state, bool& coverAsked)
 				say(tr("Makes the game fill a widescreen TV, but menus and text still stretch."));
 			else if (ref.what == RowRef::What::GcLan)
 				say(tr("Play GameCube LAN games: Off, on your home network, or Host or Join friends over the internet."));
+			else if (ref.what == RowRef::What::GcLanPublic)
+				say(tr("Public puts your room on riftwii.com/rooms, so anyone can join. Unlisted keeps it to friends who have the code."));
 			else if (ref.what == RowRef::What::GcSharp)
 				say(tr("Turns off the soft blur some games add."));
 			else if (ref.what == RowRef::What::GcWidth)
@@ -19311,13 +19375,18 @@ static void MenuGameSettings(FrontendState& state, bool& coverAsked)
 					if (EditGcLanHost(host)) {
 						game.gc_lan = "join";
 						game.gc_lan_host = host;
+						game.gc_lan_public = "off";  // an old Public choice must not come back with Host
 					} else {
 						changed = false;
 					}
 				} else {
 					game.gc_lan = next;
+					// Public belongs to hosting only: leaving Host puts the room back to
+					// Unlisted, so choosing Host again later never lists it unasked.
+					if (next != "host") game.gc_lan_public = "off";
 				}
 			}
+			else if (ref.what == RowRef::What::GcLanPublic) game.gc_lan_public = game.gc_lan_public == "on" ? "off" : "on";
 			else if (ref.what == RowRef::What::GcSharp) game.gc_sharp = game.gc_sharp == "on" ? "off" : "on";
 			else if (ref.what == RowRef::What::GcWidth) game.gc_width = StepValue(kWidths, game.gc_width, direction);
 			else if (ref.what == RowRef::What::GcSpeed) game.gc_speed = game.gc_speed == "60" ? "50" : "60";
@@ -19364,6 +19433,7 @@ static void MenuGameSettings(FrontendState& state, bool& coverAsked)
 					game.gc_progressive = fresh.gc_progressive;
 					game.gc_widescreen = fresh.gc_widescreen;
 					game.gc_lan = fresh.gc_lan;
+					game.gc_lan_public = fresh.gc_lan_public;
 					game.gc_language = fresh.gc_language;
 					game.gc_sharp = fresh.gc_sharp;
 					game.gc_width = fresh.gc_width;
@@ -19430,6 +19500,15 @@ static void MenuGameSettings(FrontendState& state, bool& coverAsked)
 						// the row help cannot replace.
 						game = beforePress;
 						logf("Game settings: %s reset not saved, options put back: %s\n", state.game_id.c_str(), error.c_str());
+						ShowPopup(tr("Options"), tr("Could not save the settings to the SD card."), tr("OK"));
+					} else if (ref.what == RowRef::What::GcLan || ref.what == RowRef::What::GcLanPublic) {
+						// Public must not look withdrawn while the card still keeps it (the next
+						// Host would list the room): put LAN play and Room back, and say so in a
+						// popup the row help cannot replace.
+						game.gc_lan = beforePress.gc_lan;
+						game.gc_lan_host = beforePress.gc_lan_host;
+						game.gc_lan_public = beforePress.gc_lan_public;
+						logf("Game settings: %s LAN play change not saved, put back: %s\n", state.game_id.c_str(), error.c_str());
 						ShowPopup(tr("Options"), tr("Could not save the settings to the SD card."), tr("OK"));
 					} else {
 						say(error);
@@ -20656,6 +20735,8 @@ static int MenuHome(FrontendState& state)
 				// B: back on the game page
 			} else if (!saveForStart()) {
 				// Not now stays on the page.
+			} else if (!ReadyGcLanStart(state)) {
+				// Cancel on the host's room screen: stays on the page.
 			} else if (!riftwii::needs_launch_pipeline(!state.model.selections().empty(), riftwii::wii::EffectiveSaveMode(state))) {
 				menu = MENU_BOOT;  // no resident work: boot the game as it is
 			} else if (state.use_usb || state.use_sd || (riftwii::wii::MenuCiosSlot() == 0 && PacksOnUsb(state))) {
@@ -24945,6 +25026,8 @@ static int MenuSettingsSection(FrontendState& state, SettingsSection section, bo
 					break;
 				case kRescan:
 					WaitForDriveScan(noteTxt);
+					riftwii::wii::RelistVsdCodeBuilds();
+					riftwii::wii::RejudgeUnlistedChannels();
 					// Halted GUI: no tile can retain an icon that this frees.
 					riftwii::wii::ForgetAppIcons();
 					riftwii::wii::RescanHomebrewApps();
