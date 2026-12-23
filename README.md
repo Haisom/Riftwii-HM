@@ -35,8 +35,7 @@ on your network read, replace or delete shared files without a password.
 
 When a game switches programs, it can lose access to saves stored on the SD
 card. RiftWii-HM loads the mod first so the game can keep using the same save
-folder. This let a Wii running *Metroid Prime Trilogy* resume *Echoes* with
-the mod enabled.
+folder. This let a Wii correctly read AND load saves from SD EmuNAND with one mod on. Without this fix, games will read SD EmuNAND saves to some level but will stop reading and writing to SD eventually, causing load issues on SD EmuNAND like in Metroid Prime Trilogy (Loads NAND save instead of SD EmuNAND).
 
 This applies to games launched from SD or USB with **Emulated NAND** on the
 SD card. The mod must be a single XML file on the card containing only
